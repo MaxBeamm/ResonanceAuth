@@ -6,6 +6,7 @@ from pathlib import Path
 
 import librosa
 import numpy as np
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives import serialization
 
@@ -173,14 +174,8 @@ def verify_segment_proof(bundle, trusted_public_key=None):
             bundle['siblings'],
             bundle['root'],
         )
-    except (KeyError, TypeError, ValueError, IndexError):
+    except (KeyError, TypeError, ValueError, IndexError, InvalidSignature):
         return False
-    except Exception as exc:
-        # cryptography raises InvalidSignature for a changed signature.
-        from cryptography.exceptions import InvalidSignature
-        if isinstance(exc, InvalidSignature):
-            return False
-        raise
 
 def signed_message(root, settings):
     return b'ResonanceAuth-v1\x00' + root + b'\x00' + json.dumps(
