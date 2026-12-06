@@ -1,11 +1,13 @@
 import sys
+import json
 from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QComboBox,
     QTextEdit, QDoubleSpinBox, QMessageBox, QTableWidget, QTableWidgetItem,
-    QHeaderView)
-from core import init_db, register, recordings, verify
+    QHeaderView, QInputDialog)
+from core import (init_db, register, recordings, verify,
+                  export_segment_proof, verify_segment_proof)
 
 DB = Path.home() / '.resonanceauth' / 'references.sqlite3'
 DB.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +66,14 @@ class Window(QMainWindow):
         self.verify_btn = QPushButton('Verify selected recording')
         self.verify_btn.clicked.connect(self.do_verify)
         layout.addWidget(self.verify_btn)
+        proof_row = QHBoxLayout()
+        save_proof_btn = QPushButton('Save segment proof')
+        save_proof_btn.clicked.connect(self.save_proof)
+        proof_row.addWidget(save_proof_btn)
+        check_proof_btn = QPushButton('Check proof file')
+        check_proof_btn.clicked.connect(self.check_proof)
+        proof_row.addWidget(check_proof_btn)
+        layout.addLayout(proof_row)
         self.results_table = QTableWidget(0, 4)
         self.results_table.setHorizontalHeaderLabels(
             ['Segment', 'Time range', 'Similarity (cosine)', 'Status'])
@@ -142,6 +152,56 @@ class Window(QMainWindow):
         self.refresh()
         self.output.setPlainText(f'Registered recording ID {record_id}\nSigned {count} segments.\n\n'
             'Demo caveat: keys are generated during registration; artist identity is NOT authenticated.')
+
+    def save_proof(self):
+        record_id = self.choice.currentData()
+        if record_id is None:
+            QMessageBox.warning(self, 'No recording', 'Register a song first.')
+            return
+
+        number, ok = QInputDialog.getInt(
+            self, 'Segment proof', 'Segment number (starting at 1):', 1, 1
+        )
+        if not ok:
+            return
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, 'Save proof', f'segment_{number}_proof.json', 'JSON files (*.json)'
+        )
+        if not path:
+            return
+
+        try:
+            proof = export_segment_proof(DB, record_id, number)
+            Path(path).write_text(json.dumps(proof, indent=2), encoding='utf-8')
+            self.output.setPlainText(
+                f'Saved proof for segment {number} to:\n{path}\n\n'
+                'This proof authenticates a reference fingerprint, not the audio itself.'
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, 'Could not save proof', str(exc))
+
+    def check_proof(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose a proof', '', 'JSON files (*.json)'
+        )
+        if not path:
+            return
+
+        try:
+            proof = json.loads(Path(path).read_text(encoding='utf-8'))
+            valid = verify_segment_proof(proof)
+            if valid:
+                message = (
+                    'VALID: the segment fingerprint belongs to the signed reference.\n'
+                    'The public key came from the proof file, so artist identity '
+                    'is NOT independently verified.'
+                )
+            else:
+                message = 'INVALID: the fingerprint, proof, or signature did not verify.'
+            self.output.setPlainText(message)
+        except Exception as exc:
+            QMessageBox.warning(self, 'Could not check proof', str(exc))
 
     def do_verify(self):
         record_id, path = self.choice.currentData(), self.verify_path.text()
