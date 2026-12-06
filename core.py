@@ -49,6 +49,139 @@ def merkle_root(vectors):
     return layer[0]
 
 
+
+
+def merkle_proof(vectors, index):
+    """Return the hashes needed to prove one fingerprint belongs to the root."""
+    if not 0 <= index < len(vectors):
+        raise IndexError('Segment number is out of range.')
+
+    layer = [hashlib.sha256(b'\x00' + encode_vector(v)).digest() for v in vectors]
+    proof = []
+    while len(layer) > 1:
+        if len(layer) % 2:
+            layer.append(layer[-1])
+
+        sibling = index ^ 1
+        proof.append(layer[sibling].hex())
+        layer = [hashlib.sha256(b'\x01' + layer[i] + layer[i + 1]).digest()
+                 for i in range(0, len(layer), 2)]
+        index //= 2
+
+    return proof
+
+
+def check_merkle_proof(vector, index, count, proof, expected_root):
+    """Check a fingerprint against a root without needing the other fingerprints."""
+    if not isinstance(index, int) or not isinstance(count, int):
+        return False
+    if count < 1 or not 0 <= index < count:
+        return False
+
+    try:
+        current = hashlib.sha256(b'\x00' + encode_vector(vector)).digest()
+        width = count
+
+        for sibling_hex in proof:
+            if width <= 1:
+                return False  # Too many hashes in the proof.
+            sibling = bytes.fromhex(sibling_hex)
+            if len(sibling) != 32:
+                return False
+
+            # When a level has an odd number of nodes, the last one is duplicated.
+            if width % 2 and index == width - 1 and sibling != current:
+                return False
+
+            if index % 2 == 0:
+                current = hashlib.sha256(b'\x01' + current + sibling).digest()
+            else:
+                current = hashlib.sha256(b'\x01' + sibling + current).digest()
+
+            index //= 2
+            width = (width + 1) // 2
+
+        return width == 1 and current == bytes.fromhex(expected_root)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def export_segment_proof(db_path, record_id, segment_number):
+    """Make a small JSON-friendly proof for one registered song segment."""
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            'SELECT fingerprints, settings, signature, public_key '
+            'FROM recordings WHERE id=?', (record_id,)
+        ).fetchone()
+    if row is None:
+        raise ValueError('Recording not found.')
+
+    vectors = json.loads(row[0])
+    config = json.loads(row[1])
+    if config != settings():
+        raise ValueError('Unsupported reference settings.')
+    if not 1 <= segment_number <= len(vectors):
+        raise ValueError('Segment number is out of range.')
+
+    root = merkle_root(vectors)
+    # Check the reference before creating a proof from it.
+    Ed25519PublicKey.from_public_bytes(row[3]).verify(
+        row[2], signed_message(root, config)
+    )
+
+    index = segment_number - 1
+    return {
+        'segment': segment_number,
+        'segment_count': len(vectors),
+        'fingerprint': vectors[index],
+        'siblings': merkle_proof(vectors, index),
+        'root': root.hex(),
+        'settings': config,
+        'signature': row[2].hex(),
+        'public_key': row[3].hex(),
+    }
+
+
+def verify_segment_proof(bundle, trusted_public_key=None):
+    """Verify a shared segment proof without opening the recordings database.
+
+    trusted_public_key is optional for the classroom demo. Real applications
+    must get the artist's trusted public key from somewhere independent.
+    """
+    try:
+        config = bundle['settings']
+        if config != settings():
+            return False
+
+        public_key = bytes.fromhex(bundle['public_key'])
+        if trusted_public_key is not None and public_key != trusted_public_key:
+            return False
+
+        root = bytes.fromhex(bundle['root'])
+        if len(root) != 32:
+            return False
+
+        signature = bytes.fromhex(bundle['signature'])
+        Ed25519PublicKey.from_public_bytes(public_key).verify(
+            signature, signed_message(root, config)
+        )
+
+        return check_merkle_proof(
+            bundle['fingerprint'],
+            bundle['segment'] - 1,
+            bundle['segment_count'],
+            bundle['siblings'],
+            bundle['root'],
+        )
+    except (KeyError, TypeError, ValueError, IndexError):
+        return False
+    except Exception as exc:
+        # cryptography raises InvalidSignature for a changed signature.
+        from cryptography.exceptions import InvalidSignature
+        if isinstance(exc, InvalidSignature):
+            return False
+        raise
+
 def signed_message(root, settings):
     return b'ResonanceAuth-v1\x00' + root + b'\x00' + json.dumps(
         settings, sort_keys=True, separators=(',', ':')).encode('utf-8')
