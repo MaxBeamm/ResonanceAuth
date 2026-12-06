@@ -108,6 +108,35 @@ alignment shifts after the edit, so their exact localization is undefined
 without re-alignment.
 
 
+## Merkle proofs for individual segments
+
+The app can now export a proof for one five-second reference segment.
+Select a registered recording, click **Save segment proof**, and enter the
+segment number (starting at 1). The saved JSON contains that fingerprint,
+the sibling hashes, the signed root, and the signing public key.
+
+Click **Check proof file** to verify the JSON without opening the database.
+Changing the fingerprint, a sibling hash, or the signature should make the
+check fail. This checks membership in a signed reference, **not** whether
+a different audio clip sounds the same. The normal Verify button still
+does the audio comparison.
+
+You can also use the terminal:
+
+```powershell
+.\.venv\Scripts\python.exe segment_proof.py export 1 3 segment3.json
+.\.venv\Scripts\python.exe segment_proof.py check segment3.json
+.\.venv\Scripts\python.exe -m unittest test_merkle_proof.py
+```
+
+Here, 1 is the registered recording ID and 3 is its third segment.
+
+**Security note:** The demo proof includes its own public key. The signature
+shows that the fingerprint belongs to the reference signed by that key,
+but does not prove who owns the key. A real verifier must obtain the
+artist's public key from a separate trusted source. Also, the existing
+signature format does not separately sign the segment count.
+
 ## Security and correctness limitations
 - **Local-only**: database fingerprints are not encrypted or remotely stored. This is an intermediate milestone before a private backend.
 - **Artist identity is NOT authenticated**: the demo creates a new Ed25519 key per registration and stores its public key with the reference. An attacker who controls the database can replace both. The next milestone is independent artist-controlled keys and a trusted key registry.
