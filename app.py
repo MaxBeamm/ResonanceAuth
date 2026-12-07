@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHeaderView, QInputDialog)
 from core import (init_db, register, recordings, verify,
                   export_segment_proof, verify_segment_proof)
+from artist_keys import (TRUSTED_KEYS, create_artist_key, trust_artist,
+                         trusted_name)
 
 DB = Path.home() / '.resonanceauth' / 'references.sqlite3'
 DB.parent.mkdir(parents=True, exist_ok=True)
@@ -32,12 +34,30 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('ResonanceAuth — Desktop Prototype')
-        self.resize(760, 560)
+        self.resize(780, 700)
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         layout.addWidget(QLabel('<h2>ResonanceAuth</h2>'))
         layout.addWidget(QLabel('Local prototype • fingerprints remain in your local SQLite database'))
+        layout.addWidget(QLabel('<h3>Artist signing key</h3>'))
+        key_row = QHBoxLayout()
+        self.key_path = QLineEdit()
+        self.key_path.setPlaceholderText('Select your encrypted artist private key (.pem)')
+        self.key_path.setReadOnly(True)
+        key_row.addWidget(self.key_path)
+        browse_key = QPushButton('Choose key')
+        browse_key.clicked.connect(self.choose_artist_key)
+        key_row.addWidget(browse_key)
+        layout.addLayout(key_row)
+        identity_row = QHBoxLayout()
+        new_key = QPushButton('Create artist key')
+        new_key.clicked.connect(self.new_artist_key)
+        identity_row.addWidget(new_key)
+        import_key = QPushButton('Trust artist public key')
+        import_key.clicked.connect(self.import_artist_key)
+        identity_row.addWidget(import_key)
+        layout.addLayout(identity_row)
         self.title_edit = QLineEdit()
         self.title_edit.setPlaceholderText('Song title')
         layout.addWidget(self.title_edit)
@@ -88,6 +108,69 @@ class Window(QMainWindow):
         self.output.setReadOnly(True)
         layout.addWidget(self.output)
         self.refresh()
+
+    def choose_artist_key(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose artist private key', '', 'PEM key files (*.pem)'
+        )
+        if path:
+            self.key_path.setText(path)
+
+    def new_artist_key(self):
+        artist, ok = QInputDialog.getText(self, 'New artist key', 'Artist name:')
+        if not ok or not artist.strip():
+            return
+        password, ok = QInputDialog.getText(
+            self, 'Protect private key', 'Choose password (12+ characters):',
+            QLineEdit.EchoMode.Password
+        )
+        if not ok:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, 'Save encrypted artist private key',
+            str(DB.parent / 'artist_private.pem'), 'PEM key files (*.pem)'
+        )
+        if not path:
+            return
+        try:
+            public_path = create_artist_key(artist, path, password)
+            self.key_path.setText(path)
+            self.output.setPlainText(
+                f'Encrypted artist key saved to: {path}\\n'
+                f'Shareable public key saved to: {public_path}\\n\\n'
+                'Back up the private key and remember its password. '
+                'The verifier must separately trust the public key.'
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, 'Could not create key', str(exc))
+
+    def import_artist_key(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose artist public key', '', 'JSON files (*.json)'
+        )
+        if not path:
+            return
+        try:
+            info = json.loads(Path(path).read_text(encoding='utf-8'))
+            key_hex = info['public_key']
+            import hashlib
+            fingerprint = hashlib.sha256(bytes.fromhex(key_hex)).hexdigest()
+            answer = QMessageBox.question(
+                self, 'Trust this signing key?',
+                f"Artist label: {info['artist']}\\n"
+                f"SHA-256 public-key fingerprint:\\n{fingerprint}\\n\\n"
+                'Only import this if you verified the artist and fingerprint '
+                'through a separate trusted channel. Trust this key?'
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            name, _ = trust_artist(path)
+            self.output.setPlainText(
+                f'Trusted key pinned for {name}.\\n'
+                'This is a local trust decision, not proof of legal ownership.'
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, 'Could not trust key', str(exc))
 
     def path_row(self, label, field):
         row = QHBoxLayout()
@@ -144,14 +227,29 @@ class Window(QMainWindow):
         if not title.strip() or not path:
             QMessageBox.warning(self, 'Missing information', 'Enter a song title and select original audio.')
             return
-        self.start_work(lambda: register(DB, title, path), self.register_done)
+        key_path = self.key_path.text()
+        if not key_path:
+            QMessageBox.warning(self, 'Signing key required',
+                                'Create or choose an artist private key first.')
+            return
+        password, ok = QInputDialog.getText(
+            self, 'Unlock artist key', 'Artist key password:',
+            QLineEdit.EchoMode.Password
+        )
+        if not ok:
+            return
+        self.start_work(
+            lambda: register(DB, title, path, key_file=key_path, password=password),
+            self.register_done
+        )
 
     @Slot(object)
     def register_done(self, result):
         record_id, count = result
         self.refresh()
         self.output.setPlainText(f'Registered recording ID {record_id}\nSigned {count} segments.\n\n'
-            'Demo caveat: keys are generated during registration; artist identity is NOT authenticated.')
+            'This recording was signed with your selected persistent key.\\n'
+            'A verifier must separately pin its public key.')
 
     def save_proof(self):
         record_id = self.choice.currentData()
@@ -190,15 +288,16 @@ class Window(QMainWindow):
 
         try:
             proof = json.loads(Path(path).read_text(encoding='utf-8'))
-            valid = verify_segment_proof(proof)
+            valid = verify_segment_proof(proof, trusted_keys_path=TRUSTED_KEYS)
             if valid:
                 message = (
                     'VALID: the segment fingerprint belongs to the signed reference.\n'
-                    'The public key came from the proof file, so artist identity '
-                    'is NOT independently verified.'
+                    'The signer key matches your separate trusted artist list. '
+                    'Artist identity depends on how you verified that key.'
                 )
             else:
-                message = 'INVALID: the fingerprint, proof, or signature did not verify.'
+                message = ('INVALID or UNTRUSTED: check the fingerprint, signature, '
+                           'and pinned artist public key.')
             self.output.setPlainText(message)
         except Exception as exc:
             QMessageBox.warning(self, 'Could not check proof', str(exc))
@@ -209,7 +308,8 @@ class Window(QMainWindow):
             QMessageBox.warning(self, 'Missing information', 'Choose a registered song and an audio file.')
             return
         tau = self.threshold.value()
-        self.start_work(lambda: verify(DB, record_id, path, tau), self.verify_done)
+        self.start_work(lambda: verify(DB, record_id, path, tau,
+                                     trusted_keys_path=TRUSTED_KEYS), self.verify_done)
 
     @Slot(object)
     def verify_done(self, results):
