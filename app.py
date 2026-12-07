@@ -248,7 +248,7 @@ class Window(QMainWindow):
         record_id, count = result
         self.refresh()
         self.output.setPlainText(f'Registered recording ID {record_id}\nSigned {count} segments.\n\n'
-            'This recording was signed with your selected persistent key.\\n'
+            'This recording was signed with your selected persistent key.\n'
             'A verifier must separately pin its public key.')
 
     def save_proof(self):
@@ -331,7 +331,7 @@ class Window(QMainWindow):
                 self.results_table.setItem(row, col, QTableWidgetItem(value))
         self.results_table.setVisible(True)
         self.output.setPlainText(
-            'Reference signature: VALID (against stored key; artist identity not established)\n'
+            'Reference signature: VALID against a separately pinned public key\n'
             f'Segments matching: {matched}/{len(results)}\n'
             'Similarity is a cosine score; the percentage shown is score × 100, '
             'not an authentication probability.\n'
