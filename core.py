@@ -9,6 +9,7 @@ import numpy as np
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives import serialization
+from artist_keys import load_artist_key, public_bytes, trusted_name
 
 RATE = 22050
 SEGMENT_SECONDS = 5
@@ -143,7 +144,7 @@ def export_segment_proof(db_path, record_id, segment_number):
     }
 
 
-def verify_segment_proof(bundle, trusted_public_key=None):
+def verify_segment_proof(bundle, trusted_public_key=None, trusted_keys_path=None):
     """Verify a shared segment proof without opening the recordings database.
 
     trusted_public_key is optional for the classroom demo. Real applications
@@ -156,6 +157,8 @@ def verify_segment_proof(bundle, trusted_public_key=None):
 
         public_key = bytes.fromhex(bundle['public_key'])
         if trusted_public_key is not None and public_key != trusted_public_key:
+            return False
+        if trusted_keys_path is not None and trusted_name(public_key, trusted_keys_path) is None:
             return False
 
         root = bytes.fromhex(bundle['root'])
@@ -195,19 +198,22 @@ def init_db(path):
             signature BLOB NOT NULL, public_key BLOB NOT NULL)''')
 
 
-def register(db_path, title, audio_path):
+def register(db_path, title, audio_path, key_file=None, password=None):
     if not title.strip():
         raise ValueError('Please enter a title.')
     vectors = fingerprints(audio_path)
     root = merkle_root(vectors)
     config = settings()
-    # DEMO ONLY: key generated per registration. Real artists must manage keys
-    # independently, and public keys must be authenticated out of band.
-    private_key = Ed25519PrivateKey.generate()
+    # Existing experiment scripts can still use one-time demo keys. The desktop
+    # application passes a persistent, password-protected artist key instead.
+    if key_file is None:
+        private_key = Ed25519PrivateKey.generate()
+    else:
+        if password is None:
+            raise ValueError('Artist key password is required.')
+        private_key = load_artist_key(key_file, password)
     signature = private_key.sign(signed_message(root, config))
-    public_key = private_key.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw)
+    public_key = public_bytes(private_key.public_key())
     with sqlite3.connect(db_path) as conn:
         cur = conn.execute('INSERT INTO recordings (title, fingerprints, settings, signature, public_key) VALUES (?, ?, ?, ?, ?)',
             (title.strip(), json.dumps(vectors), json.dumps(config), signature, public_key))
@@ -226,7 +232,7 @@ def cosine(a, b):
     return float(np.dot(a, b) / denom) if denom > 1e-12 else (1.0 if np.allclose(a, b) else 0.0)
 
 
-def verify(db_path, record_id, audio_path, threshold=0.90):
+def verify(db_path, record_id, audio_path, threshold=0.90, trusted_keys_path=None):
     with sqlite3.connect(db_path) as conn:
         row = conn.execute('SELECT fingerprints, settings, signature, public_key FROM recordings WHERE id=?',
                            (record_id,)).fetchone()
@@ -237,6 +243,8 @@ def verify(db_path, record_id, audio_path, threshold=0.90):
     if config != settings():
         raise ValueError('Unsupported reference fingerprint settings.')
     root = merkle_root(vectors)
+    if trusted_keys_path is not None and trusted_name(row[3], trusted_keys_path) is None:
+        raise ValueError('UNTRUSTED signer: import the artist public key independently first.')
     Ed25519PublicKey.from_public_bytes(row[3]).verify(row[2], signed_message(root, config))
     incoming = fingerprints(audio_path)
     results = []
