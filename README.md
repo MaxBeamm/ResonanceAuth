@@ -108,6 +108,58 @@ alignment shifts after the edit, so their exact localization is undefined
 without re-alignment.
 
 
+## Persistent artist keys and independent trust
+
+The desktop application now supports password-protected, reusable Ed25519
+artist keys. A song can be signed with the same key as other songs by that
+artist. This is a **local proof of concept**, not verified music ownership.
+
+### Demo in the desktop app
+
+1. Click **Create artist key** and enter an artist label plus a password
+   (12 or more characters). Save the encrypted `.pem` private key. The app
+   also creates a shareable `_public.json` file containing the artist label
+   and public key.
+2. The private key is selected automatically. Register two audio files using
+   **Register and sign recording**. Enter the same key password each time.
+   Both references will be signed using the same Ed25519 identity.
+3. Independently obtain and verify the artist's public-key fingerprint.
+   Click **Trust artist public key**, select their public JSON file, inspect
+   the SHA-256 fingerprint, and explicitly confirm trust. This pins the key
+   in `%USERPROFILE%\\.resonanceauth\\trusted_artists.json` — a separate
+   file from the recordings SQLite database.
+4. Select a registered song and verify an audio file. The GUI *requires*
+   the recording's signer to appear in your separate trusted-key list
+   before validating the signature and comparing the fingerprints.
+5. Try registering a song with a different artist private key. Unless you
+   explicitly trust its public key too, the verifier returns **UNTRUSTED**.
+   The **Check proof file** button also checks this trust list.
+
+**Protect the private PEM file and its password.** Never share the PEM or
+commit it to GitHub. Back it up somewhere secure; if you lose it or the
+password, you cannot sign more recordings under that identity. Generated
+public JSON files are designed to be shared, but their fingerprint must
+be confirmed through a separate trusted channel before import.
+
+**Existing recordings are preserved.** Old registration records remain in
+SQLite. The experiment script still uses its original demo signing flow
+and its internal signature checks; the new GUI intentionally requires
+a pinned signer. Old demo records will show as untrusted unless their
+original public key has been separately pinned, and those old demo
+private keys were not saved.
+
+**Important limitation:** Accepting an artist name from a public JSON file
+does *not* establish that person's real identity. The user has to verify
+the name-to-key relationship independently. A compromised local computer
+or altered trust file can still undermine authentication. The song title
+itself is not signed.
+
+Run the unit tests:
+
+```powershell
+.\\.venv\\Scripts\\python.exe -m unittest test_artist_keys.py test_merkle_proof.py
+```
+
 ## Merkle proofs for individual segments
 
 The app can now export a proof for one five-second reference segment.
@@ -139,7 +191,7 @@ signature format does not separately sign the segment count.
 
 ## Security and correctness limitations
 - **Local-only**: database fingerprints are not encrypted or remotely stored. This is an intermediate milestone before a private backend.
-- **Artist identity is NOT authenticated**: the demo creates a new Ed25519 key per registration and stores its public key with the reference. An attacker who controls the database can replace both. The next milestone is independent artist-controlled keys and a trusted key registry.
+- **Identity trust is manually pinned, not independently certified**: the GUI now reuses encrypted artist keys and requires a separately maintained trusted-key list. Users must check the artist's public-key fingerprint through another trusted channel; public JSON labels alone are not proof of legal identity. The experiment script still creates one-time demo signing keys.
 - Fingerprint processing settings are covered by the signature, but song titles are not. Do not treat displayed titles as authenticated artist claims.
 - Signature validation detects accidental or isolated tampering with stored fingerprint data, not a fully compromised local computer.
 - Segment comparison is aligned from time zero. Insertions and deletions can shift alignment.
@@ -149,7 +201,7 @@ signature format does not separately sign the segment count.
 - Audio files are processed locally; no data is uploaded.
 
 ## Next milestones
-1. Separate artist signing from verification; pin trusted artist public keys.
+1. Independently verify artist identities and protect the trust registry and private keys beyond this local demonstration.
 2. Introduce a private FastAPI backend and move the SQLite fingerprint database there.
 3. Have the desktop client upload audio securely for server-side matching and receive only results.
 4. Add artist login, authorization, request limits, and safe upload handling before public deployment.
