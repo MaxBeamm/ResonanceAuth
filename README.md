@@ -21,42 +21,27 @@ python -m venv .venv
 2. Run the desktop app
 .\.venv\Scripts\python.exe app.py
 
-3. Run the Phase 3 experiments
-On a folder of real audio clips:
+3. Run the **final-report experiments** on REAL audio (20+ seconds each)
+
+```powershell
 .\.venv\Scripts\python.exe experiments.py --input "C:\clips" --out experiment_results\run1
+```
 
-On specific files:
-.\.venv\Scripts\python.exe experiments.py --input clip1.wav clip2.wav --out experiment_results\run1
+Or choose individual WAV/MP3 files:
 
-Narrow the threshold sweep:
-.\.venv\Scripts\python.exe experiments.py --input "C:\clips" --sweep-min 0.80 --sweep-step 0.002 --out experiment_results\run1
+```powershell
+.\.venv\Scripts\python.exe experiments.py --input clip1.wav clip2.wav --out experiment_results\run2
+```
 
-Skip plots for a faster run:
-.\.venv\Scripts\python.exe experiments.py --input "C:\clips" --no-plots --out experiment_results\run1
+Requirements: `ffmpeg` on PATH for the *exact* 128/64 kbps MP3 cases.
+If FFmpeg is missing those cases are recorded as unavailable, not counted
+as successful. The script requires real audio inputs and does **not**
+invent synthetic results or use your normal local recordings database.
+Run with `--help` for threshold and length options.
 
-Smoke test with built-in synthetic audio only:
-.\.venv\Scripts\python.exe experiments.py --synthetic --out experiment_results\synthetic_test
-
-Run with no arguments (defaults to synthetic):
-.\.venv\Scripts\python.exe experiments.py
-
-4. Useful options
-Option	Meaning
---input, -i	                                            Audio files or folders to test
---synthetic	                                            Add the built-in smoke-test corpus
---out, -o	                                            Output folder (must be new or empty)
---threshold	                                            Default cosine threshold, default 0.90
---sweep-min / --sweep-max / --sweep-step	            Threshold sweep range
---mp3-bitrates	                                        MP3 targets, default 128 64
---limit	                                                Max number of tracks
---max-seconds	                                        Trim each track to whole segments
---no-plots	                                            Skip PNG generation
-
-5. View results
-Get-Content experiment_results\run1\summary.md
-Invoke-Item experiment_results\run1\plots
-
-The main files are summary.md, summary.json, cases.csv, segments.csv, and sweep.csv. Use real royalty-free/public-domain clips for the actual Phase 3 results — the synthetic numbers are only a harness smoke test.
+Output: `summary.md` (report-ready tables), `summary.json`, `cases.csv`,
+`segments.csv`, `sweep.csv`, `threshold_sweep.png` and test audio.
+Each output directory must be empty/new.
 
 ## Try it
 1. Select an original WAV file at least 5 seconds long, enter a title, and click **Register and sign recording**.
@@ -65,48 +50,45 @@ The main files are summary.md, summary.json, cases.csv, segments.csv, and sweep.
 
 References are stored in `%USERPROFILE%\.resonanceauth\references.sqlite3`.
 
-## Phase 3 experiments
+## Final-report experiments
 
-`experiments.py` runs the transformation and threshold study from the project guide
-against the real `core.py` pipeline. It registers each input clip, builds benign
-and meaningful transform variants, verifies them, and writes per-case/per-segment
-CSVs, `summary.json`, `summary.md`, a threshold sweep, and plots.
+`experiments.py` is intentionally a concise **report-focused** runner and
+replaces the previous Phase 3 harness. It produces four sets of results:
 
-Run it on a directory of real royalty-free/public-domain clips (20-30 seconds each):
+1. **Benign transforms**: original recording, MP3 128/64 kbps, 1.5x/0.5x
+   volume, bass boost and treble boost. Reports full-recording acceptance
+   rate and mean segment cosine similarity for each transformation.
+2. **Meaningful edits**: replace one middle five-second segment with
+   filtered noise, insert one segment, and delete one segment. Reports
+   detection rate. Exact localization is evaluated **only** for replacement;
+   insertions/deletions can shift fixed segment alignment.
+3. **Threshold calibration**: compares benign segment scores (negatives)
+   to intentionally replaced segments (positives), calculates TPR, FPR,
+   Youden J and the best threshold from a sweep. Also reports segment
+   false-alarm rate at the default 0.90 threshold. The threshold is selected
+   on the *same* clips, so don't claim out-of-sample performance.
+4. **Cryptographic tests**: manually trusted vs untrusted artist keys,
+   persistent key reuse, modified reference fingerprints, and modified
+   Merkle proofs. The test keys, trust registry and SQLite database exist
+   only in a temporary folder and are deleted after each run.
+
+Run (Windows PowerShell):
 
 ```powershell
-.\.venv\Scripts\python.exe experiments.py --input C:\clips --out experiment_results\run1
+.\.venv\Scripts\python.exe experiments.py --input "C:\clips" --out experiment_results\run1
+Get-Content experiment_results\run1\summary.md
 ```
 
-Or on individual files, with a narrowed threshold sweep:
+Use multiple real royalty-free/public-domain recordings of at least 20 seconds
+each (30 seconds is convenient). The runner trims each recording to a whole
+number of five-second segments and a maximum 30-second duration by default.
 
-```powershell
-.\.venv\Scripts\python.exe experiments.py --input clip1.wav clip2.wav `
-    --sweep-min 0.80 --sweep-step 0.002 --out experiment_results\run1
-```
-
-Benign transforms: MP3 at 128 and 64 kbps, volume down/up, bass boost, treble
-boost. Meaningful transforms: replace, delete, and insert a middle 5-second
-segment. MP3 uses `ffmpeg` for exact bitrates when it is on `PATH`; otherwise it
-falls back to libsndfile, which takes a quality level, so the measured bitrate is
-approximate.
-
-Outputs are written under `--out` (the directory must be new or empty):
-
-- `cases.csv` — one row per transformed file
-- `segments.csv` — one row per reference segment per case
-- `sweep.csv` — full threshold sweep
-- `summary.json` / `summary.md` — configuration, environment, metrics, best tau
-- `plots/` — similarity distribution, threshold trade-off, case heatmap
-- `audio/` — generated reference and transformed files
-
-`--synthetic` runs a deterministic built-in corpus. It is a smoke test of the
-harness only; do not quote its numbers as evidence. The threshold calibration
-treats benign segments as negatives and in-place replacement segments as
-positives. Insert/delete cases are reported separately because fixed segment
-alignment shifts after the edit, so their exact localization is undefined
-without re-alignment.
-
+**Caveats:** The replacement case uses unrelated filtered noise, not necessarily
+a different piece of music. This is a narrow modification test, not evidence
+of robustness against every edit. Amplitude normalization makes volume changes
+mostly invariant. Missing FFmpeg or case failures are listed explicitly and
+excluded from denominators; check the warnings before copying numbers into
+the final report. Review all test descriptions and measured outputs honestly.
 
 ## Persistent artist keys and independent trust
 
