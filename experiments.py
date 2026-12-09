@@ -1,3 +1,4 @@
+from contextlib import closing
 """ResonanceAuth final-report experiments.
 
 Run on REAL recordings:
@@ -200,7 +201,7 @@ def crypto_checks(workdir, db, record_id, original, private_key, public_file, pa
 
     second_id, _ = core.register(db, 'second signed recording', original,
                                   key_file=private_key, password=password)
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         keys = [row[0] for row in conn.execute(
             'SELECT public_key FROM recordings WHERE id IN (?, ?) ORDER BY id',
             (record_id, second_id))]
@@ -222,7 +223,7 @@ def crypto_checks(workdir, db, record_id, original, private_key, public_file, pa
         checks['changed_sibling_rejected'] = None
 
     # Change the database copy, test, then restore the original contents.
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         old = conn.execute('SELECT fingerprints FROM recordings WHERE id=?',
                            (record_id,)).fetchone()[0]
         vectors = json.loads(old)
