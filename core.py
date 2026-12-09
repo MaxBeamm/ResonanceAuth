@@ -1,3 +1,4 @@
+from contextlib import closing
 """ResonanceAuth educational prototype. Not a production authentication service."""
 import hashlib
 import json
@@ -110,7 +111,7 @@ def check_merkle_proof(vector, index, count, proof, expected_root):
 
 def export_segment_proof(db_path, record_id, segment_number):
     """Make a small JSON-friendly proof for one registered song segment."""
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         row = conn.execute(
             'SELECT fingerprints, settings, signature, public_key '
             'FROM recordings WHERE id=?', (record_id,)
@@ -191,7 +192,7 @@ def settings():
 
 
 def init_db(path):
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute('''CREATE TABLE IF NOT EXISTS recordings (
             id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
             fingerprints TEXT NOT NULL, settings TEXT NOT NULL,
@@ -214,14 +215,14 @@ def register(db_path, title, audio_path, key_file=None, password=None):
         private_key = load_artist_key(key_file, password)
     signature = private_key.sign(signed_message(root, config))
     public_key = public_bytes(private_key.public_key())
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cur = conn.execute('INSERT INTO recordings (title, fingerprints, settings, signature, public_key) VALUES (?, ?, ?, ?, ?)',
             (title.strip(), json.dumps(vectors), json.dumps(config), signature, public_key))
         return cur.lastrowid, len(vectors)
 
 
 def recordings(db_path):
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         return conn.execute('SELECT id, title FROM recordings ORDER BY id DESC').fetchall()
 
 
@@ -233,7 +234,7 @@ def cosine(a, b):
 
 
 def verify(db_path, record_id, audio_path, threshold=0.90, trusted_keys_path=None):
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         row = conn.execute('SELECT fingerprints, settings, signature, public_key FROM recordings WHERE id=?',
                            (record_id,)).fetchone()
     if row is None:
